@@ -19,9 +19,15 @@ class ActionResult(BaseModel):
     ok: bool
     message: str
     entry: dict[str, Any] | None = None
+    dispatch: dict[str, Any] | None = None
 
 
 class EntryPayload(BaseModel):
+    values: dict[str, Any] = Field(default_factory=dict)
+    remark: str | None = None
+
+
+class DispatchPayload(BaseModel):
     values: dict[str, Any] = Field(default_factory=dict)
     remark: str | None = None
 

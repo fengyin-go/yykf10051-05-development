@@ -1,6 +1,13 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  DispatchResult,
+  EntryRow,
+  OverviewResult,
+  PageResult,
+  PlanReceipts,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -66,5 +73,47 @@ export async function downloadEntries(
 export async function loadOverview(): Promise<OverviewResult> {
   const response = await request('/api/overview')
   if (!response.ok) throw new Error('运营概览读取失败')
+  return await response.json()
+}
+
+export type DispatchRequest = {
+  shift: string
+  capacity: number
+  planCode: string
+  batchId?: string
+  potholes: { code: string; bags: number }[]
+}
+
+
+export async function dispatchPotholes(input: DispatchRequest): Promise<DispatchResult> {
+  const response = await request('/api/pothole/dispatch', {
+    method: 'POST',
+    body: JSON.stringify({
+      values: {
+        班次: input.shift,
+        本车袋数: input.capacity,
+        批次号: input.batchId,
+        方案编号: input.planCode,
+        坑槽: input.potholes.map((item) => ({ 坑槽编号: item.code, 袋数: item.bags })),
+      },
+    }),
+  })
+  if (!response.ok) throw new Error(`派工失败：接口返回 ${response.status}`)
+  const result = await response.json()
+  const dispatch = result.dispatch ?? ({} as Partial<DispatchResult>)
+  return { ...dispatch, ok: Boolean(result.ok), message: String(result.message) } as DispatchResult
+}
+
+export async function loadPlanReceipts(planId: number): Promise<PlanReceipts> {
+  const response = await request(`/api/repair/${planId}/receipts`)
+  if (!response.ok) throw new Error('派工回执读取失败')
+  return await response.json()
+}
+
+export async function registerPlanReceipts(planId: number): Promise<ActionResult> {
+  const response = await request(`/api/repair/${planId}/dispatch-receipt`, {
+    method: 'POST',
+    body: JSON.stringify({ values: {} }),
+  })
   return await response.json()
 }

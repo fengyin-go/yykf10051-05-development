@@ -31,19 +31,33 @@ class Store:
         return sqlite3.connect(self.path, timeout=10)
 
     @contextmanager
-    def edit(self, module):
+    def transaction(self, *modules):
+        """在一个写事务里读写多个模块；提交时一次性落盘。
+
+        BEGIN IMMEDIATE 让同一库上的并发派工串行化：后来者看到的一定是
+        先提交的派工结果，因此同一坑槽不会并发拿到两份有效派工。
+        """
+        modules = tuple(dict.fromkeys(modules))
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            snapshots = {module: self.read(db, module) for module in modules}
+            token = self.active.set((db, snapshots))
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield snapshots
+                for module, records in snapshots.items():
+                    # 内部模块可能没有种子行，必须用 upsert 才能持久化。
+                    db.execute(
+                        "INSERT INTO modules (name, records) VALUES (?,?) "
+                        "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                        (module, json.dumps(records, ensure_ascii=False)),
+                    )
             finally:
                 self.active.reset(token)
+
+    @contextmanager
+    def edit(self, module):
+        with self.transaction(module):
+            yield
 
     @staticmethod
     def read(db, module):
@@ -58,8 +72,10 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, snapshots = active
+            if module in snapshots:
+                return snapshots[module]
+            return self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 
